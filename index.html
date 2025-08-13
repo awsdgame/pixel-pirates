@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Pixel Pirates</title>
+<style>
+  body { margin: 0; background: #1e3f66; overflow: hidden; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+// ==================== Base Ship Class ====================
+class Ship {
+  constructor(x, y, color = '#c2b280') {
+    this.x = x; this.y = y;
+    this.angle = 0; this.speed = 0;
+    this.maxSpeed = 2.5; this.acceleration = 0.05;
+    this.friction = 0.98; this.size = 40;
+    this.reloadTime = 800; this.lastShot = 0;
+    this.color = color; this.health = 100;
+  }
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+    ctx.fillStyle = this.color;
+    ctx.fillRect(-this.size/2, -this.size/2, this.size, this.size);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-5, -this.size/2 - 20, 10, 20);
+    ctx.restore();
+    ctx.fillStyle = 'red';
+    ctx.fillRect(this.x - this.size/2, this.y - this.size - 10, this.size, 5);
+    ctx.fillStyle = 'lime';
+    ctx.fillRect(this.x - this.size/2, this.y - this.size - 10, this.size * (this.health / 100), 5);
+  }
+  moveForward() { this.speed = Math.min(this.speed + this.acceleration, this.maxSpeed); }
+  moveBackward() { this.speed = Math.max(this.speed - this.acceleration, -this.maxSpeed); }
+  rotateLeft() { this.angle -= 0.03; }
+  rotateRight() { this.angle += 0.03; }
+  update() {
+    this.speed *= this.friction;
+    const nextX = this.x + Math.cos(this.angle) * this.speed;
+    const nextY = this.y + Math.sin(this.angle) * this.speed;
+    if (!isCollidingWithObstacle(nextX, nextY, this.size)) {
+      this.x = nextX;
+      this.y = nextY;
+    } else {
+      this.speed = 0; // stop if colliding
+    }
+  }
+  fire(side) {
+    const now = Date.now();
+    if (now - this.lastShot < this.reloadTime) return;
+    this.lastShot = now;
+    const offset = (side === 'left') ? -Math.PI / 2 : Math.PI / 2;
+    const cannonX = this.x + Math.cos(this.angle + offset) * this.size / 2;
+    const cannonY = this.y + Math.sin(this.angle + offset) * this.size / 2;
+    cannonballs.push(new Cannonball(cannonX, cannonY, this.angle + offset, this));
+  }
+}
+
+// ==================== Cannonball Class ====================
+class Cannonball {
+  constructor(x, y, angle, owner) {
+    this.x = x; this.y = y; this.angle = angle;
+    this.speed = 5; this.radius = 5; this.owner = owner;
+  }
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fillStyle = '#000';
+    ctx.fill();
+  }
+  update() {
+    const nextX = this.x + Math.cos(this.angle) * this.speed;
+    const nextY = this.y + Math.sin(this.angle) * this.speed;
+    if (!isCollidingWithObstacle(nextX, nextY, this.radius * 2)) {
+      this.x = nextX;
+      this.y = nextY;
+    } else {
+      this.remove = true; // stop at obstacle
+    }
+  }
+}
+
+// ==================== Enemy Ship Class ====================
+class EnemyShip extends Ship {
+  constructor(x, y) {
+    super(x, y, '#8b0000');
+    this.state = 'patrol';
+    this.patrolAngle = Math.random() * Math.PI * 2;
+  }
+  aiUpdate(player) {
+    const dist = Math.hypot(player.x - this.x, player.y - this.y);
+    if (dist < 300) this.state = 'attack';
+    else if (dist < 500) this.state = 'chase';
+    else this.state = 'patrol';
+    if (this.state === 'patrol') {
+      this.angle = this.patrolAngle;
+      this.moveForward();
+      if (Math.random() < 0.01) this.patrolAngle = Math.random() * Math.PI * 2;
+    }
+    if (this.state === 'chase') {
+      const targetAngle = Math.atan2(player.y - this.y, player.x - this.x);
+      this.turnTowards(targetAngle); this.moveForward();
+    }
+    if (this.state === 'attack') {
+      const angleToPlayer = Math.atan2(player.y - this.y, player.x - this.x);
+      const angleDiff = this.normalizeAngle(angleToPlayer - this.angle);
+      if (Math.abs(angleDiff) < Math.PI / 4) this.fire('right');
+      else if (Math.abs(angleDiff) > (Math.PI - Math.PI / 4)) this.fire('left');
+      this.turnTowards(angleToPlayer); this.moveForward();
+    }
+    this.update();
+  }
+  turnTowards(targetAngle) {
+    const diff = this.normalizeAngle(targetAngle - this.angle);
+    if (diff > 0) this.rotateRight(); else this.rotateLeft();
+  }
+  normalizeAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+}
+
+// ==================== Obstacles ====================
+const obstacles = [];
+function generateObstacles(count = 5) {
+  for (let i = 0; i < count; i++) {
+    obstacles.push({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      size: 60 + Math.random() * 40
+    });
+  }
+}
+function drawObstacles() {
+  ctx.fillStyle = '#228B22';
+  obstacles.forEach(obs => {
+    ctx.beginPath();
+    ctx.arc(obs.x, obs.y, obs.size / 2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+function isCollidingWithObstacle(x, y, size) {
+  return obstacles.some(obs => Math.hypot(obs.x - x, obs.y - y) < (obs.size / 2 + size / 2));
+}
+
+// ==================== Mini-map ====================
+function drawMiniMap() {
+  const mapWidth = 200, mapHeight = 200;
+  const mapX = canvas.width - mapWidth - 20, mapY = 20;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(mapX, mapY, mapWidth, mapHeight);
+  const scaleX = mapWidth / canvas.width;
+  const scaleY = mapHeight / canvas.height;
+  // Player
+  ctx.fillStyle = 'lime';
+  ctx.fillRect(mapX + player.x * scaleX - 2, mapY + player.y * scaleY - 2, 4, 4);
+  // Enemies
+  ctx.fillStyle = 'red';
+  enemies.forEach(e => ctx.fillRect(mapX + e.x * scaleX - 2, mapY + e.y * scaleY - 2, 4, 4));
+  // Obstacles
+  ctx.fillStyle = 'yellow';
+  obstacles.forEach(o => ctx.fillRect(mapX + o.x * scaleX - 1, mapY + o.y * scaleY - 1, 2, 2));
+}
+
+// ==================== Game Variables ====================
+const player = new Ship(canvas.width / 2, canvas.height / 2);
+const enemies = [];
+const cannonballs = [];
+const keys = {};
+generateObstacles(8);
+
+// ==================== Input ====================
+window.addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.key === 'q') player.fire('left');
+  if (e.key === 'e') player.fire('right');
+});
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+// ==================== Collisions ====================
+function checkCollisions() {
+  cannonballs.forEach((ball, index) => {
+    if (ball.owner !== player && dist(ball, player) < player.size / 2) {
+      player.health -= 10; cannonballs.splice(index, 1);
+    }
+    enemies.forEach((enemy, ei) => {
+      if (ball.owner !== enemy && dist(ball, enemy) < enemy.size / 2) {
+        enemy.health -= 10; cannonballs.splice(index, 1);
+        if (enemy.health <= 0) enemies.splice(ei, 1);
+      }
+    });
+  });
+}
+function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+
+// ==================== Enemy Spawning ====================
+function spawnEnemy() {
+  const edge = Math.floor(Math.random() * 4);
+  let x, y;
+  if (edge === 0) { x = 0; y = Math.random() * canvas.height; }
+  if (edge === 1) { x = canvas.width; y = Math.random() * canvas.height; }
+  if (edge === 2) { x = Math.random() * canvas.width; y = 0; }
+  if (edge === 3) { x = Math.random() * canvas.width; y = canvas.height; }
+  enemies.push(new EnemyShip(x, y));
+}
+setInterval(spawnEnemy, 5000);
+
+// ==================== Game Loop ====================
+function gameLoop() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  drawObstacles();
+  if (keys['w']) player.moveForward();
+  if (keys['s']) player.moveBackward();
+  if (keys['a']) player.rotateLeft();
+  if (keys['d']) player.rotateRight();
+  player.update(); player.draw();
+  enemies.forEach(e => { e.aiUpdate(player); e.draw(); });
+  cannonballs.forEach((b, i) => { b.update(); b.draw(); if (b.remove) cannonballs.splice(i, 1); });
+  checkCollisions();
+  drawMiniMap();
+  requestAnimationFrame(gameLoop);
+}
+gameLoop();
+</script>
+</body>
+</html>
